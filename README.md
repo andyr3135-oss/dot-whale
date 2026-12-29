@@ -7,6 +7,10 @@ dot-whale
 
 **Claude Code와 ChatGPT·Claude 웹이 일하는 중인지 도트 고래로 알려 주는 작은 Windows 창**
 
+<a href="docs/presentation/dot-whale.pdf"><img src="https://raw.githubusercontent.com/andyr3135-oss/Portfolio-Data/main/docs/presentation/web/whale/01.webp" alt="dot-whale 소개 PPT 표지, 누르면 PDF 열기" width="480"></a>
+
+**소개 PPT 6장** · **[바로 보기 (PDF)](docs/presentation/dot-whale.pdf)** · [PPT 내려받기](docs/presentation/dot-whale.pptx?raw=true) (편집하려면 [Pretendard](https://github.com/orioncactus/pretendard) 글꼴 필요) · [PPT 6개 모아 보기](https://github.com/andyr3135-oss/Portfolio-Data#ppt-모아-보기)
+
 여러 컴퓨터에서 AI에게 일을 맡겨 두면 누가 끝났고 누가 답을 기다리는지 창마다 열어 봐야 합니다. dot-whale은 세션 하나를 고래 한 마리로 보여 줍니다. 답을 기다리면 부르고, 끝나면 물을 뿜고, 누르면 그 세션에 글을 넣거나 브라우저 탭을 엽니다.
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0c3150)
@@ -16,7 +20,7 @@ dot-whale
 ![Extension](https://img.shields.io/badge/Chrome%20·%20Edge%20·%20Whale-확장%20프로그램-f59e0b)
 [![windows](https://github.com/andyr3135-oss/dot-whale/actions/workflows/windows.yml/badge.svg)](https://github.com/andyr3135-oss/dot-whale/actions/workflows/windows.yml)
 
-[한 줄 설치](#한-줄-설치) · [브라우저 고래](#브라우저-고래-한-번만) · [다른 컴퓨터의 Claude Code](#다른-컴퓨터의-claude-code) · [고래가 알리는 것](#고래가-알리는-것) · [안전](#안전) · [검증 기록](VERIFICATION.md) · [개발 기록](DEVELOPMENT_LOG.md) · [소개 PPT](docs/presentation/dot-whale.pdf)
+[한 줄 설치](#한-줄-설치) · [브라우저 고래](#브라우저-고래-한-번만) · [다른 컴퓨터의 Claude Code](#다른-컴퓨터의-claude-code) · [고래가 알리는 것](#고래가-알리는-것) · [안전](#안전) · [검증 기록](VERIFICATION.md) · [개발 기록](DEVELOPMENT_LOG.md)
 
 > [!NOTE]
 > [HackNyang-Dot-Cat](https://github.com/hacknyang-back/HackNyang-Dot-Cat)(Apache-2.0)을 고친 프로그램입니다. 창과 SSH, 글 넣기의 바탕은 원본의 것입니다. 고래 그림, 브라우저 고래, 설치 프로그램과 그 밖에 고친 것은 [NOTICE](NOTICE)에 적었습니다.
