@@ -9,7 +9,7 @@ dot-whale
 
 <a href="docs/presentation/dot-whale.pdf"><img src="https://raw.githubusercontent.com/andyr3135-oss/Portfolio-Data/main/docs/presentation/web/whale/01.webp" alt="dot-whale 소개 PPT 표지, 누르면 PDF 열기" width="480"></a>
 
-**소개 PPT 6장** · **[바로 보기 (PDF)](docs/presentation/dot-whale.pdf)** · [PPT 내려받기](docs/presentation/dot-whale.pptx?raw=true) (편집하려면 [Pretendard](https://github.com/orioncactus/pretendard) 글꼴 필요) · [PPT 6개 모아 보기](https://github.com/andyr3135-oss/Portfolio-Data#ppt-모아-보기)
+**소개 PPT 7장** · **[바로 보기 (PDF)](docs/presentation/dot-whale.pdf)** · [PPT 내려받기](docs/presentation/dot-whale.pptx?raw=true) (편집하려면 [Pretendard](https://github.com/orioncactus/pretendard) 글꼴 필요) · [PPT 6개 모아 보기](https://github.com/andyr3135-oss/Portfolio-Data#ppt-모아-보기)
 
 여러 컴퓨터에서 AI에게 일을 맡겨 두면 누가 끝났고 누가 답을 기다리는지 창마다 열어 봐야 합니다. dot-whale은 세션 하나를 고래 한 마리로 보여 줍니다. 답을 기다리면 부르고, 끝나면 물을 뿜고, 누르면 그 세션에 글을 넣거나 브라우저 탭을 엽니다.
 
