@@ -1,0 +1,73 @@
+# 진짜 Windows에서 시험과 설치를 확인한다.
+name: windows
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --quiet --target libs -r requirements.txt
+      - run: python -m unittest discover -v tests
+
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: [found, new]          # new: Python이 없는 PC처럼 python.org에서 받아 깐다
+    defaults:
+      run:
+        shell: powershell             # Windows에 처음부터 있는 5.1
+    env:
+      DOTWHALE_START: "1"             # 시험 컴퓨터는 관리자 계정이라 그냥 두면 켜지 않는다
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.cmd
+        run: |
+          if ('${{ matrix.python }}' -eq 'new') { $env:DOTWHALE_NEW_PYTHON = '1' }
+          cmd /c install.cmd
+          if ($LASTEXITCODE) { exit 1 }
+      - name: 창이 떠서 브라우저 소식을 받는가
+        run: ./tests/check_install.ps1 -Picture whale-${{ matrix.python }}.png
+      - name: 다시 설치해도 설정이 남는가
+        run: |
+          $config = "$env:USERPROFILE\dot-whale\config.json"
+          [IO.File]::WriteAllText($config, '{ "local": { "show": false }, "always_on_top": false }')
+          cmd /c install.cmd
+          if ($LASTEXITCODE) { exit 1 }
+          if ([IO.File]::ReadAllText($config) -notmatch '"always_on_top": false') { throw 'config.json changed' }
+          ./tests/check_install.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: whale-${{ matrix.python }}
+          path: whale-*.png
+
+  one-line:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      DOTWHALE_START: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: README의 한 줄 설치
+        shell: powershell
+        run: |
+          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+          ./tests/check_install.ps1

@@ -1,0 +1,506 @@
+# HackNyang-Dot-Cat(Apache-2.0, e29b382)의 파일을 고래 버전으로 고쳤다. NOTICE를 보라.
+"""python -m unittest discover tests"""
+import http.client
+import json
+import os
+import sys
+import tempfile
+import time
+import tkinter as tk
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
+import answers  # noqa: E402
+import browser  # noqa: E402
+import whalewindow  # noqa: E402
+import config  # noqa: E402
+import fake_node  # noqa: E402
+import hooks  # noqa: E402
+import remote  # noqa: E402
+import sender  # noqa: E402
+import sessions  # noqa: E402
+import sprites  # noqa: E402
+from sessions import ProbeError, Session, Tracker  # noqa: E402
+
+fake_node.start()
+
+
+def cat(state, key="1", cwd="/w/api", pid=1, turn=()):
+    return Session("vm", key, state, cwd, pid, turn=turn)
+
+
+class TrackerTest(unittest.TestCase):
+    def setUp(self):
+        self.tracker = Tracker("vm")
+
+    def see(self, state, **more):
+        """상태 하나를 보여 주고 (화면의 상태, 알림 수)를 받는다."""
+        news = self.tracker.update([cat(state, **more)])
+        return self.tracker.whales["1"].state, len(news)
+
+    def test_done_only_after_seeing_work(self):
+        self.assertEqual(self.see("idle"), ("idle", 0))   # 처음부터 쉬고 있었으면 "다 했어요"가 아니다
+        self.assertEqual(self.see("busy"), ("busy", 0))
+        self.assertEqual(self.see("idle"), ("done", 1))
+        self.assertEqual(self.see("idle"), ("done", 0))   # 되풀이해서 알리지 않는다
+        self.assertEqual(self.see("busy"), ("busy", 0))
+        self.assertEqual(self.see("idle"), ("done", 1))
+
+    def test_work_then_disconnect_is_not_done(self):
+        self.see("busy")
+        self.tracker.fail(ProbeError("lost", ""))
+        self.assertEqual(self.tracker.whales["1"].state, "lost")
+        self.assertEqual(self.see("idle"), ("idle", 0))
+
+    def test_unknown_or_waiting_then_idle_is_not_done(self):
+        for state in "unknown", "waiting":
+            self.see("busy")
+            self.see(state)
+            self.assertEqual(self.see("idle")[0], "idle")
+
+    def test_disconnect_does_not_repeat_or_lose_news(self):
+        self.assertEqual(self.see("waiting"), ("waiting", 1))
+        self.tracker.fail(ProbeError("lost", ""))
+        self.assertEqual(self.see("waiting"), ("waiting", 0))
+        self.see("busy")
+        self.see("idle")
+        self.tracker.fail(ProbeError("unknown", ""))
+        self.assertEqual(self.see("idle"), ("done", 0))
+
+    def test_new_reason_is_news(self):
+        def ask(why):
+            return len(self.tracker.update([Session("vm", "1", "waiting", "/w", 1, detail=why)]))
+        self.assertEqual([ask("허락"), ask("허락"), ask("질문")], [1, 0, 1])
+
+    def test_click_puts_done_to_rest(self):
+        self.see("busy")
+        self.see("idle")
+        self.tracker.seen("1")
+        self.assertEqual(self.see("idle"), ("idle", 0))
+
+    def test_never_connected_shows_one_cat(self):
+        self.tracker.fail(ProbeError("lost", "x"))
+        self.tracker.fail(ProbeError("lost", "x"))
+        self.assertEqual([c.state for c in self.tracker.whales.values()], ["lost"])
+        self.tracker.update([])
+        self.assertEqual(self.tracker.whales, {})
+
+    def test_old_finished_background_session_is_hidden(self):
+        self.tracker.update([cat("idle", pid=0)])
+        self.assertEqual(self.tracker.whales, {})
+        self.see("busy")
+        self.assertEqual(self.see("idle", pid=0), ("done", 1))
+
+
+class HookTest(unittest.TestCase):
+    """훅이 있는 세션. turn은 훅이 적은 (상태, 시각)."""
+
+    def setUp(self):
+        self.tracker = Tracker("vm")
+
+    def see(self, state, *turn):
+        news = self.tracker.update([cat(state, turn=turn)])
+        c = self.tracker.whales["1"]
+        return c.state, c.detail, len(news)
+
+    def test_done_while_server_runs_behind(self):
+        self.assertEqual(self.see("busy", "busy", "10"), ("busy", "", 0))
+        self.assertEqual(self.see("busy", "done-bg", "20"), ("done", sessions.BEHIND, 1))
+        self.assertEqual(self.see("busy", "done-bg", "20"), ("done", sessions.BEHIND, 0))
+        self.assertEqual(self.see("idle", "done-bg", "20"), ("done", "", 0))   # 뒤 명령만 끝났다
+        self.assertEqual(self.see("idle", "done", "30"), ("done", "", 1))      # Claude가 한 번 더 답했다
+
+    def test_old_record_is_not_news(self):
+        self.assertEqual(self.see("idle", "done-bg", "10"), ("idle", "", 0))
+        self.assertEqual(self.see("busy", "done-bg", "10"), ("idle", sessions.BEHIND, 0))
+
+    def test_short_turn_between_polls_is_seen(self):
+        self.see("idle", "done", "10")
+        self.assertEqual(self.see("idle", "done", "12"), ("done", "", 1))
+        self.assertEqual(self.tracker.worked["1"], 1)
+
+    def test_escape_is_not_done(self):
+        self.see("busy", "busy", "10")
+        self.assertEqual(self.see("idle", "idle", "11"), ("idle", "", 0))
+        self.see("busy", "busy", "12")
+        self.assertEqual(self.see("idle", "busy", "12"), ("idle", "", 0))      # Interrupt 훅이 없는 옛 버전
+
+    def test_waiting_wins(self):
+        self.see("busy", "done-bg", "10")
+        self.assertEqual(self.see("waiting", "busy", "20")[0], "waiting")
+
+    def test_finished_during_disconnect_is_told_after(self):
+        self.see("busy", "busy", "10")
+        self.tracker.fail(ProbeError("lost", ""))
+        self.assertEqual(self.see("idle", "done", "20"), ("done", "", 1))
+
+    def test_other_stop_hook_keeps_claude_working(self):
+        self.see("busy", "busy", "10")
+        self.assertEqual(self.see("busy", "done", "20"), ("busy", "", 0))
+        self.assertEqual(self.see("busy", "done", "30"), ("busy", "", 0))
+        self.assertEqual(self.see("idle", "done", "30"), ("done", "", 1))
+
+    def test_claude_works_again_by_itself(self):
+        self.see("busy", "busy", "10")
+        self.see("busy", "done-bg", "20")
+        self.assertEqual(self.see("busy", "busy", "25"), ("busy", "", 0))      # 도구를 썼다
+        self.assertEqual(self.see("idle", "done", "30"), ("done", "", 1))
+
+    def test_api_error(self):
+        self.see("busy", "busy", "10")
+        self.assertEqual(self.see("busy", "failed", "11"), ("busy", "", 0))
+        self.assertEqual(self.see("idle", "failed", "11"), ("stopped", "오류로 끝났어요", 1))
+        self.tracker.seen("1")
+        self.assertEqual(self.see("idle", "failed", "11"), ("idle", "", 0))
+
+    def test_clear_does_not_make_done(self):
+        self.see("busy", "done-bg", "10")
+        self.tracker.seen("1")
+        self.assertEqual(self.see("busy"), ("busy", "", 0))                    # /clear: 기록이 사라졌다
+        self.assertEqual(self.see("idle"), ("idle", "", 0))
+
+
+    def test_other_talk_in_same_window_is_not_done(self):
+        """/resume로 옮겨 간 세션의 옛 기록을 방금 끝난 일로 보면 안 된다."""
+        def see(state, talk, *turn):
+            news = self.tracker.update([Session("vm", "1", state, "/w", 1, turn=turn, talk=talk)])
+            return self.tracker.whales["1"].state, len(news), self.tracker.worked["1"]
+        see("idle", "a", "done", "20")
+        self.assertEqual(see("idle", "b", "done", "10"), ("idle", 0, 0))
+        self.assertEqual(see("idle", "b", "done", "30"), ("done", 1, 1))       # 옮긴 뒤에 끝난 일은 알린다
+        see("busy", "c")
+        self.assertEqual(see("idle", "d")[:2], ("idle", 0))
+
+
+class HookInstallTest(unittest.TestCase):
+    MINE = {"model": "opus", "hooks": {
+        "Stop": [{"hooks": [{"type": "command", "command": "my-stop"}]}],
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "x"}]}]}}
+
+    def test_merge_and_remove(self):
+        for mine in {}, {"model": "opus"}, self.MINE:
+            added = hooks.with_ours(mine, (2, 1, 358))
+            self.assertIn("Interrupt", added["hooks"])
+            self.assertEqual(added, hooks.with_ours(added, (2, 1, 358)))       # 두 번 넣어도 하나
+            self.assertEqual(hooks.without_ours(added), mine)
+        self.assertEqual(hooks.with_ours(self.MINE, (2, 1, 358))["hooks"]["Stop"][0], self.MINE["hooks"]["Stop"][0])
+
+    def test_shared_group_keeps_the_other_hook(self):
+        added = hooks.with_ours({}, (0,))
+        added["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "my-stop"})
+        self.assertEqual(hooks.without_ours(added), {"hooks": {"Stop": [
+            {"hooks": [{"type": "command", "command": "my-stop"}]}]}})
+
+    def test_someone_elses_dot_whale_is_kept(self):
+        theirs = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "sh ~/src/dot-whale/hook.sh"}]}]}}
+        self.assertEqual(hooks.without_ours(theirs), theirs)
+        with tempfile.TemporaryDirectory() as home:
+            os.mkdir(os.path.join(home, "state"))
+            for name in "hook.sh", "my-notes.txt":
+                open(os.path.join(home, name), "w").close()
+            hooks.clear(home)
+            self.assertEqual(os.listdir(home), ["my-notes.txt"])
+
+    def test_old_version_gets_no_unknown_hook(self):
+        self.assertNotIn("Interrupt", hooks.with_ours({}, (2, 1, 300))["hooks"])
+
+
+class ParseTest(unittest.TestCase):
+    def state(self, **entry):
+        return sessions.parse("vm", json.dumps([dict(pid=1, cwd="/a", **entry)]))[0].state
+
+    def test_states(self):
+        self.assertEqual(self.state(status="busy"), "busy")
+        self.assertEqual(self.state(status="idle"), "idle")
+        self.assertEqual(self.state(status="waiting", waitingFor="input needed"), "waiting")
+        self.assertEqual(self.state(), "unknown")
+        self.assertEqual(self.state(status="something-new"), "unknown")
+
+    def test_background_state_wins(self):
+        self.assertEqual(self.state(status="idle", state="working"), "busy")
+        self.assertEqual(self.state(status="idle", state="blocked"), "waiting")
+        self.assertEqual(self.state(status="idle", state="failed"), "stopped")
+
+    def test_garbage(self):
+        entry = '[{"pid": 1, "status": "busy", "cwd": "/a"}]'
+        broken = [entry.replace(a, b) for a, b in (
+            ("1", '"1"'), ("1", "true"), ('"/a"', "7"), ('"busy"', "[]"), ("}]", ""), ("[{", "{"))]
+        for text in "Welcome!", "", "{}x", "3", '["a"]', "null", "[" * 100000, *broken:
+            with self.assertRaises(ProbeError) as caught:
+                sessions.parse("vm", text)
+            self.assertEqual(caught.exception.state, "unknown")
+
+
+class NamesTest(unittest.TestCase):
+    def test_same_folder_names(self):
+        whales = [cat("idle", "a", "/work/api"), cat("idle", "b", "/lab/api"), cat("idle", "c", "/blog"),
+                cat("idle", "d", "/blog"), Session("pc", "e", "idle", "C:\\x\\api")]
+        self.assertEqual(list(sessions.folder_names(whales).values()),
+                         ["work/api", "lab/api", "blog #1", "blog #2", "api"])
+
+    def test_waiting_comes_first(self):
+        whales = [cat(s, s) for s in ("idle", "lost", "busy", "done", "waiting")]
+        self.assertEqual([c.state for c in sessions.in_order(whales)], ["waiting", "done", "busy", "lost", "idle"])
+
+
+class NodeTest(unittest.TestCase):
+    """이 PC 안의 가짜 노드(진짜 SSH 서버)에 접속 하나를 열어 두고 묻는다."""
+
+    def node(self, kind):
+        node = remote.Node("vm", f"{kind}@127.0.0.1")
+        self.addCleanup(node.close)
+        return node
+
+    def quick(self):
+        self.addCleanup(setattr, remote, "TIMEOUT", remote.TIMEOUT)
+        remote.TIMEOUT = 2
+
+    def refused(self, node):
+        with self.assertRaises(ProbeError) as caught:
+            node.ask()
+        return caught.exception.state
+
+    def test_one_link_answers_many_times(self):
+        node = self.node("ok")
+        for _ in range(3):
+            self.assertEqual([s.state for s in node.ask()], ["waiting", "busy", "idle", "unknown"])
+        connection = node.connection
+        node.ask()
+        self.assertIs(node.connection, connection)
+
+    def test_reconnects_after_cut(self):
+        node = self.node("cut")
+        node.ask()
+        node.ask()
+        self.assertIn(self.refused(node), ("lost", "unknown"))
+        self.assertEqual(len(node.ask()), 1)
+
+    def test_notes_are_read(self):
+        self.assertEqual(self.node("hook").ask()[0].turn, ("busy", "1700000000"))
+        self.assertEqual([s.block for s in self.node("ok").ask()], ["", "no-tmux", "", ""])
+
+    def test_failures(self):
+        self.quick()
+        for kind, state in dict(down="lost", nokey="lost", hang="unknown", noclaude="unknown",
+                                garbage="unknown").items():
+            with self.subTest(kind):
+                self.assertEqual(self.refused(self.node(kind)), state)
+
+    def test_unknown_computer_is_never_trusted(self):
+        for known in b"", "C:/없는/파일":
+            old = remote.CONNECT["known_hosts"]
+            self.addCleanup(remote.CONNECT.update, known_hosts=old)
+            remote.CONNECT["known_hosts"] = known
+            self.assertEqual(self.refused(self.node("ok")), "lost")
+
+    def test_send_never_claims_success(self):
+        self.quick()
+        for kind, why in dict(ok="", down="lost", nokey="lost", noanswer="no-answer").items():
+            with self.subTest(kind):
+                self.assertEqual(sender.send(self.node(kind), 1, "안녕"), why)
+
+
+class SendTest(unittest.TestCase):
+    def test_clean(self):
+        self.assertEqual(sender.clean(" 안녕\r\n\x1b[201~고래\x00🐱\x9b\t끝 "), "안녕\n[201~고래🐱\t끝")
+
+    def test_only_numbers_reach_the_command_line(self):
+        with self.assertRaises(ValueError):
+            sender.send(None, "1; rm -rf /", "x")
+
+    def test_why_not_is_known_before_clicking(self):
+        self.assertEqual([sender.why_not(cat(s)) for s in ("idle", "done", "busy", "waiting", "unknown", "lost")],
+                         ["", "", "busy", "waiting", "unknown", "lost"])
+        self.assertEqual(sender.why_not(cat("idle", pid=0)), "ended")
+        self.assertEqual(sender.why_not(Session("vm", "1", "idle", "/a", 1, block="no-tmux")), "no-tmux")
+
+
+class AnswerTest(unittest.TestCase):
+    @staticmethod
+    def line(kind, *blocks, id="m1", stop="end_turn", when="2026-12-28T10:00:00.000Z", **more):
+        return json.dumps(dict(type=kind, timestamp=when, message=dict(
+            id=id, role=kind, content=list(blocks), stop_reason=stop), **more), ensure_ascii=False)
+
+    def text(self, words, **more):
+        return self.line("assistant", {"type": "text", "text": words}, **more)
+
+    def test_last_finished_answer(self):
+        user = self.line("user", {"type": "text", "text": "물음"})
+        found = answers.parse([user, self.text("앞"), user, self.text("도구를 쓰기 전 말", id="m2", stop="tool_use"),
+                               self.text("한 답이", id="m3"), self.text("두 줄로", id="m3"),
+                               self.text("하위 에이전트", id="m4", isSidechain=True)])
+        self.assertEqual([a[0] for a in found.answers], ["앞", "한 답이\n\n두 줄로"])
+        self.assertFalse(found.unanswered)
+
+    def test_new_prompt_without_answer_is_noticed(self):
+        found = answers.parse([self.text("앞"), self.line("user", {"type": "text", "text": "새 물음"})])
+        self.assertTrue(found.unanswered)
+
+    def test_answer_before_unfinished_work_is_old(self):
+        """훅이 시킨 일은 user 줄이 isMeta라서 건너뛴다. 그래도 그 뒤에 더 일했으면 앞의 답이다."""
+        asks = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}
+        found = answers.parse([self.text("앞"), self.line("user", {"type": "text", "text": "훅"}, isMeta=True),
+                               self.line("assistant", asks, id="m2", stop="tool_use")], {"t1"})
+        self.assertTrue(found.unanswered)
+
+    def test_cut_off_reading_is_not_shown(self):
+        """접속이 도중에 끊겨 앞부분만 왔는데 그것을 마지막 답이라고 하면 안 된다."""
+        class Cut:
+            said = f"어서 오세요\n=== dot-whale\n1700000000.5\n\n{self.text('답')}\n"
+
+            def run(self, *_):
+                return self.said
+        with self.assertRaises(answers.Unreadable):
+            answers.read("s1", Cut())
+        Cut.said += "=== end\n"
+        self.assertEqual(answers.read("s1", Cut()).answers[0][0], "답")
+
+    def test_shown_text_equals_source(self):
+        """화면의 글을 골라 복사해도 원문과 같아야 한다. 맞추려고 넣은 빈칸은 글자가 아니다."""
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        view = whalewindow.AnswerView(tk.Frame(root), None, 1)
+        for source in (fake_node.SAMPLE, "", "\n\n끝\n", "| a | b |\n| - | - |\n| x | C:\\\n| 한글 \\| 🐱 | 👩‍💻 |",
+                       "```\n닫히지 않은 블록\t탭", "~~~\n┌─┐\n│냥│\n~~~\n1. 가\n   ```sh\n   ls\n   ```"):
+            with self.subTest(source[:20]):
+                view.fill(source)
+                self.assertEqual(view.text.get("1.0", "end-1c"), source)
+        view.fill(fake_node.SAMPLE)
+        root.update_idletasks()
+        view.text.destroy()
+        view.forget()  # 창을 닫을 때처럼. 빈 그림이 남으면 여닫을 때마다 쌓인다
+        self.assertFalse([name for name in root.image_names() if name.startswith("pyimage")])
+
+    def test_pending_question(self):
+        asks = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "rm x"}}
+        lines = [self.line("assistant", asks, stop="tool_use")]
+        self.assertEqual(answers.parse(lines).question, "Bash: rm x")
+        self.assertEqual(answers.parse(lines, {"t1"}).question, "")
+
+    def test_unknown_shape_is_not_guessed(self):
+        good = self.text("답")
+        self.assertEqual(len(answers.parse([good[9:], good]).answers), 1)  # 앞이 잘린 첫 줄
+        for bad in good[:-5], good.replace('"content"', '"parts"'), good.replace("2026-", "이천-"), "[1]":
+            with self.subTest(bad[-30:]), self.assertRaises(answers.Unreadable):
+                answers.parse([good, bad])
+
+
+class BrowserTest(unittest.TestCase):
+    def setUp(self):
+        self.tabs = browser.Tabs()
+        self.tabs.start(0)
+        self.addCleanup(self.tabs.close)
+
+    def post(self, origin="chrome-extension://abc", body=None, **news):
+        news = dict(dict(key="chrome-1", site="claude", state="busy", title="a/b", talk="/chat/1"), **news)
+        link = http.client.HTTPConnection("127.0.0.1", self.tabs.server.server_port, timeout=5)
+        self.addCleanup(link.close)
+        link.request("POST", "/tab", json.dumps(news) if body is None else body, {"Origin": origin})
+        reply = link.getresponse()
+        return reply.status, json.loads(reply.read())
+
+    def test_work_then_done_then_closed(self):
+        tracker = Tracker("Claude 웹")
+        def see():
+            news = tracker.update(self.tabs.of("claude"))
+            return [(s.state, s.cwd) for s in tracker.whales.values()], len(news)
+        self.assertEqual(self.post(), (200, {"focus": False}))
+        self.assertEqual(see(), ([("busy", "a b")], 0))
+        self.assertEqual(self.tabs.of("chatgpt"), [])
+        self.post(state="idle")
+        self.assertEqual(see(), ([("done", "a b")], 1))
+        self.post(state="gone")
+        self.assertEqual(see(), ([], 0))
+
+    def test_only_the_extension_is_heard(self):
+        for origin in "", "https://evil.example", "null":
+            self.assertEqual(self.post(origin)[0], 403)
+        for bad in dict(site="x"), dict(state="done"), dict(key="1"), dict(title=3), dict(body="[]"), dict(body="{"), dict(body="1" * 5000):
+            with self.subTest(str(bad)[:30]):
+                self.assertEqual(self.post(**bad)[0], 400)
+        self.assertEqual(self.tabs.of("claude"), [])
+
+    def test_click_opens_the_tab_once(self):
+        self.tabs.click("chrome-1")
+        self.assertEqual([self.post()[1]["focus"] for _ in range(2)], [True, False])
+        self.tabs.clicked["chrome-1"] = time.monotonic() - browser.CLICK - 1
+        self.assertFalse(self.post()[1]["focus"])
+
+    def test_silent_tab_is_forgotten(self):
+        self.post()
+        self.tabs.tabs["chrome-1"] = (*self.tabs.tabs["chrome-1"][:4], time.monotonic() - browser.FORGET - 1)
+        self.assertEqual(self.tabs.of("claude"), [])
+
+    def test_names_match_config(self):
+        self.assertEqual(list(browser.SITES.values()), config.BROWSER_NAMES)
+
+
+class ConfigTest(unittest.TestCase):
+    def load(self, text, encoding="utf-8"):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "config.json")
+            with open(path, "w", encoding=encoding) as f:
+                f.write(text)
+            return config.load(path)
+
+    def test_mistakes_are_explained(self):
+        node = '{"name": "a", "ssh": "u@h"}'
+        for bad in ("", "{", "[]", '{"vms": {}}', '{"local": 3}', '{"always_on_top": "네"}', '{"vms": [{"name": "a"}]}',
+                    f'{{"vms": [{node}, {node}]}}', '{"vms": [{"name": "내 PC", "ssh": "h"}]}',
+                    '{"vms": [{"name": "a", "ssh": "-oProxyCommand=calc"}]}', '{"vms": [{"name": "a", "ssh": "u h"}]}',
+                    '{"vms": [{"name": "a", "ssh": "h", "every": 60}]}', '{"local": {"every": 0}}', '{"local": {"every": "2"}}', '{"local": {"every": NaN}}'):
+            with self.subTest(bad), self.assertRaises(config.ConfigError):
+                self.load(bad)
+        with self.assertRaises(config.ConfigError):
+            self.load('{"local": {"name": "내 컴퓨터"}}', "cp949")
+
+    def test_add_node_keeps_the_rest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "config.json")
+            config.add_node("a", "u@h", path)
+            config.save(path, dict(config.load(path), always_on_top=False))
+            config.add_node("b", "u@h2", path)
+            with self.assertRaises(config.ConfigError):
+                config.add_node("b", "u@h3", path)
+            self.assertEqual(config.load(path), {"always_on_top": False, "vms": [
+                {"name": "a", "ssh": "u@h"}, {"name": "b", "ssh": "u@h2"}]})
+            self.assertEqual(os.listdir(folder), ["config.json"])
+
+    def test_default_path_is_looked_up_each_time(self):
+        """기본 경로가 함수를 만들 때 굳으면, 시험이 진짜 config.json에 적는다 (정말 그런 적이 있다)."""
+        with tempfile.TemporaryDirectory() as folder:
+            self.addCleanup(setattr, config, "CONFIG", config.CONFIG)
+            config.CONFIG = os.path.join(folder, "config.json")
+            config.add_node("a", "u@h")
+            self.assertEqual(config.load()["vms"], [{"name": "a", "ssh": "u@h"}])
+            self.assertEqual(os.listdir(folder), ["config.json"])
+
+    def test_broken_window_place_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "window.json")
+            for text in "", "[]", '{"x": 1}', '{"x": 1, "y": "2", "width": 3}':
+                with open(path, "w") as f:
+                    f.write(text)
+                self.assertEqual(config.load_window(path), {})
+
+
+class SpriteTest(unittest.TestCase):
+    def test_colors_do_not_repeat(self):
+        used = []
+        for name in "docker/home/me", "ChatGPT", "Claude 웹", "ChatGPT", "ChatGPT", "a", "b", "c":
+            used.append(sprites.free_fur(name, used))
+        self.assertEqual(set(used), {back for back, _ in sprites.FURS})
+        self.assertIn(sprites.free_fur("ChatGPT", used), used)
+
+    def test_every_frame_is_24x24(self):
+        for state in sessions.ORDER:
+            for frame in 0, 1:
+                rows = sprites.draw(state, frame)
+                self.assertEqual({len(rows), *map(len, rows)}, {24}, (state, frame))
+                sprites.png(state, frame, sprites.FURS[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

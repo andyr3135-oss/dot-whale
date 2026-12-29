@@ -1,0 +1,15 @@
+dot-whale은 HackNyang-Dot-Cat을 고친 프로그램입니다.
+원본: https://github.com/hacknyang-back/HackNyang-Dot-Cat (커밋 e29b382, Apache-2.0)
+
+고친 것 (2026-12-29)
+- 고양이 그림을 새로 그린 고래 그림으로 바꿈 (sprites.py). PNG를 만드는 부분은 원본 그대로임
+- 화면 문구, 창 색, 파일 이름, 훅과 상태를 두는 폴더 이름(dot-whale)을 바꿈
+- preview.py를 더함
+
+- [+ 노드]에서 예상하지 못한 오류가 나면 멈춰 있지 않고 까닭을 보여 주게 고침 (dotwhale.pyw)
+- config.json의 "local"에 "show": false를 적으면 이 PC의 고래를 숨기게 함 (config.py, dotwhale.pyw)
+- "다 했어요!"는 Windows 알림을 띄우지 않고 고래로만 보여 주게 함 (dotwhale.pyw)
+- 브라우저의 ChatGPT와 Claude 탭도 고래로 보여 주게 함 (browser.py, extension/, dotwhale.pyw, config.py)
+- 떠 있는 고래끼리 색이 겹치지 않게 하고, "항상 위"가 꺼져 있으면 소식이 있을 때 창을 앞으로 올림 (sprites.py, dotwhale.pyw)
+- 한 줄 설치 프로그램(install.ps1, install.cmd)과 Windows 자동 시험(.github/)을 더하고, 시험용 SSH 서버가 멈추지 않게 함 (tests/)
+상태 읽기, SSH, 글 넣기의 나머지 동작은 바꾸지 않았습니다.

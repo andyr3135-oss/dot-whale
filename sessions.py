@@ -1,0 +1,285 @@
+# HackNyang-Dot-Cat(Apache-2.0, e29b382)의 파일을 고래 버전으로 고쳤다. NOTICE를 보라.
+"""Claude Code 세션의 상태를 읽는다.
+
+공식 명령 `claude agents --json --all`을 쓴다. 노드에는 SSH로 같은 명령을 시킨다 (remote.py).
+노드에 dot-whale 훅이 있으면 (hooks.py) 턴이 끝난 때도 함께 읽어 더 정확하게 안다.
+대화 내용은 여기서 읽지 않는다. AI를 부르지 않으므로 토큰도 쓰지 않는다.
+"""
+import ctypes
+import glob
+import json
+import os
+import shutil
+import subprocess
+import time
+from collections import Counter
+from ctypes import wintypes
+from dataclasses import dataclass, replace
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+TIMEOUT = 15  # 초. 이만큼 기다려도 답이 없으면 "모름"
+HOME = os.path.expanduser("~")
+LATE = 8      # 초. 일이 시작되고 이 창이 알아채기까지 이보다 오래 걸리지 않는다
+HOOK_FILES = ".local/share/dot-whale/state/*.state"  # 집 폴더 아래. 훅이 적는 곳
+
+ORDER = ["waiting", "done", "stopped", "busy", "unknown", "lost", "idle"]  # 앞에 올수록 먼저 보인다
+LABEL = {"waiting": "답 기다려요!", "done": "다 했어요!", "busy": "일하는 중", "unknown": "모름",
+         "lost": "연결 끊김", "stopped": "멈췄어요", "idle": "쉬는 중"}
+WAITING_FOR = {"permission prompt": "허락을 기다려요", "input needed": "질문에 답해 주세요",
+               "sandbox request": "샌드박스 허락을 기다려요", "worker request": "작업자 요청을 기다려요",
+               "dialog open": "창이 열려 있어요"}
+BEHIND = "뒤에서 명령 도는 중"
+
+
+@dataclass(frozen=True)
+class Session:
+    machine: str       # 설정 파일의 컴퓨터 이름
+    key: str           # 이 컴퓨터 안에서 세션을 가리키는 이름
+    state: str         # ORDER 가운데 하나
+    cwd: str = ""
+    pid: int = 0       # 0이면 살아 있는 프로세스가 없다
+    name: str = ""
+    detail: str = ""   # 무엇을 기다리는지, 왜 모르는지
+    turn: tuple = ()   # 훅이 적은 (상태, 시각). 훅이 없으면 ()
+    block: str = ""    # 글을 넣을 수 없는 까닭 (sender.WHY_NOT의 이름). 없으면 ""
+    talk: str = ""     # 세션 번호. /clear를 하면 바뀐다
+
+
+class ProbeError(Exception):
+    """상태를 읽지 못했다. state는 "unknown"이나 "lost"."""
+
+    def __init__(self, state, detail):
+        super().__init__(detail)
+        self.state, self.detail = state, detail
+
+
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.OpenProcess.restype = wintypes.HANDLE
+kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+def born(pid):
+    """이 PC의 프로세스가 시작한 때. 이미 끝났거나 알 수 없으면 None."""
+    times = [ctypes.c_uint64() for _ in range(4)]  # 시작, 끝, 커널, 사용자
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    known = handle and kernel.GetProcessTimes(handle, *times)
+    if handle:
+        kernel.CloseHandle(handle)
+    return times[0].value if known and not times[1].value else None
+
+
+def ask_here(machine):
+    """이 PC의 세션 목록. 읽지 못하면 ProbeError."""
+    try:
+        done = subprocess.run([shutil.which("claude") or "claude", "agents", "--json", "--all"],
+                              stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=TIMEOUT, creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise ProbeError("unknown", "응답이 없어요")
+    except OSError:
+        raise ProbeError("unknown", "claude를 찾지 못했어요")
+    notes = []
+    for path in glob.glob(os.path.join(HOME, HOOK_FILES)):
+        try:
+            with open(path, encoding="utf-8") as f:
+                notes.append(f.read())
+        except OSError:
+            pass  # 막 지워지거나 바뀌는 중이면 다음에 읽는다
+    return parse(machine, done.stdout, done.returncode, "".join(notes))
+
+
+class Here:
+    """이 PC. claude agents는 한 번에 CPU 0.2초가 들어서, 세션 파일이 바뀐 때(hint)가 달라졌을 때만 부른다.
+
+    파일 속은 읽지 않는다. 시각은 "언제 다시 물을까"만 정하고 상태는 언제나 claude agents의 답이다.
+    힌트가 틀릴 때를 대비해 열 번에 한 번은 그냥 부른다.
+    """
+
+    def __init__(self, machine):
+        self.machine, self.last, self.found, self.times = machine, None, None, 0
+
+    def ask(self):
+        now = self.hint()
+        self.times += 1
+        if not now or now != self.last or self.times >= 10:
+            self.last = None  # 부르다가 실패하면 다음에 꼭 다시 부른다
+            self.found = ask_here(self.machine)
+            self.last, self.times = now, 0
+        return self.found
+
+    @staticmethod
+    def hint():
+        sessions = os.path.join(HOME, ".claude", "sessions")
+        paths = glob.glob(os.path.join(sessions, "*.json"))
+        alive = [born(int(name)) for name in (os.path.basename(p)[:-5] for p in paths) if name.isdigit()]
+        paths += [sessions, *glob.glob(os.path.join(HOME, ".claude/jobs/*/state.json")),
+                  *glob.glob(os.path.join(HOME, HOOK_FILES))]
+        try:
+            return [(p, os.stat(p).st_mtime_ns) for p in paths] + alive
+        except OSError:
+            return None  # 그 사이에 지워졌다. 물어보면 된다
+
+    def close(self):
+        pass
+
+
+def parse(machine, text, code=0, notes=""):
+    """claude agents의 답을 Session 목록으로. notes는 "상태 시각 세션번호"(훅)나 "no-tmux 프로세스번호"인 줄들."""
+    if code == 127:
+        raise ProbeError("unknown", "claude를 찾지 못했어요")
+    if code != 0:
+        raise ProbeError("unknown", "claude agents 명령이 실패했어요")
+    turns, blocked = {}, set()
+    for words in map(str.split, notes.splitlines()):
+        if len(words) == 3:
+            turns[words[2]] = (words[0], words[1])
+        elif len(words) == 2 and words[0] == "no-tmux":
+            blocked.add(words[1])
+    try:
+        return [_session(machine, entry, turns, blocked) for entry in json.loads(text)]
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        raise ProbeError("unknown", "알 수 없는 답이 왔어요")
+
+
+def _session(machine, entry, turns, blocked):
+    def get(name, kind, empty):
+        value = entry.get(name)
+        if value is None:
+            return empty
+        if type(value) is not kind:
+            raise TypeError(name)  # 모르는 모양이면 짐작하지 않는다
+        return value
+
+    background = {"working": "busy", "blocked": "waiting", "done": "idle", "failed": "stopped", "stopped": "stopped"}
+    status, state = get("status", str, ""), get("state", str, "")
+    if status == "waiting" or state == "blocked":
+        now = "waiting"
+    elif state:  # 백그라운드 세션은 state가 더 정확하다 (작업 사이에 잠깐 쉬어도 working)
+        now = background.get(state, "unknown")
+    else:
+        now = status if status in ("busy", "idle") else "unknown"
+    why, pid, talk, short_id = get("waitingFor", str, ""), get("pid", int, 0), get("sessionId", str, ""), get("id", str, "")
+    detail = WAITING_FOR.get(why, why) if now == "waiting" else ""
+    if now == "unknown" and (status or state):
+        detail = f"모르는 상태: {(state or status)[:20]}"
+    return Session(machine=machine, state=now, cwd=get("cwd", str, ""), pid=pid, name=get("name", str, ""),
+                   key=short_id or f"{pid}:{entry.get('startedAt')}",  # /clear를 해도 바뀌지 않는다
+                   detail=detail, turn=turns.get(talk, ()), talk=talk,
+                   block="background" if short_id else "no-tmux" if str(pid) in blocked else "")
+
+
+class Tracker:
+    """컴퓨터 한 대의 앞뒤 상태를 견준다. "다 했어요"와 알림은 여기서만 정한다."""
+
+    def __init__(self, machine):
+        self.machine = machine
+        self.whales = {}           # key -> 화면에 보일 Session
+        self.turns = {}          # key -> 훅이 마지막으로 적은 (상태, 시각)
+        self.done = set()        # 일이 끝난 것을 봤고, 사용자가 아직 누르지 않은 key
+        self.notified = {}       # key -> 이미 알린 (상태, 까닭)
+        self.began = {}          # key -> 이번 일을 시작한 것을 본 때(이 PC의 시계). 옛 답을 가려낼 때 쓴다
+        self.worked = Counter()  # key -> 일하기 시작한 것을 본 횟수. 보낸 글로 일을 시작했는지 볼 때 쓴다
+
+    def update(self, sessions):
+        """새로 읽은 목록을 받는다. 지금 알려야 할 세션들을 돌려준다."""
+        before, self.whales = self.whales, {}
+        for s in sessions:
+            old = before.get(s.key)
+            if s.pid == 0 and s.state in ("idle", "stopped") and (old is None or old.state == "idle"):
+                continue  # 예전에 끝난 백그라운드 세션은 보여 주지 않는다
+            s = self._with_hook(s, old) if s.turn or s.key in self.turns else self._without_hook(s, old)
+            if s.state == "idle" and s.key in self.done:
+                failed = s.turn[:1] == ("failed",)
+                s = replace(s, state="stopped", detail="오류로 끝났어요") if failed else replace(s, state="done")
+            self.whales[s.key] = s
+        self.whales.pop("", None)  # 읽기 실패를 알리던 고래
+        self.done &= self.whales.keys()
+        for memory in self.turns, self.notified, self.worked, self.began:
+            for key in memory.keys() - self.whales.keys():
+                del memory[key]
+        return [s for s in self.whales.values() if self._is_news(s)]
+
+    def _without_hook(self, s, old):
+        # 바로 앞에서 일하는 것을 봤고 지금 쉬는 것을 봤다. 이때만 "다 했어요".
+        # 일하다가 연결이 끊겼으면 old.state가 lost/unknown이라 여기 걸리지 않는다.
+        working = "busy", "waiting"  # 일을 시작하자마자 허락을 물으면 waiting부터 보인다
+        if s.state in working and not (old and old.state in working):
+            self._works(s.key)
+        if s.state != "idle":
+            self.done.discard(s.key)
+        elif old and old.state == "busy" and old.talk == s.talk:
+            self.done.add(s.key)
+        return s
+
+    def _with_hook(self, s, old):
+        """훅은 턴이 끝난 때를 정확히 안다. 허락 기다림은 여전히 공식 상태가 정한다."""
+        new = bool(s.turn) and s.turn != self.turns.get(s.key)
+        self.turns[s.key] = s.turn
+        turn = s.turn[0] if s.turn else ""
+        if old and old.talk != s.talk:  # /clear나 /resume로 다른 대화가 됐다. 그 대화의 옛 기록은 소식이 아니다
+            self.done.discard(s.key)
+            if s.state == "busy":
+                self._works(s.key)
+        elif new and old:  # 처음 본 세션의 옛 기록은 소식이 아니다
+            if old.state != "busy" or turn == "busy":
+                self._works(s.key)
+            if turn in ("done", "done-bg", "failed"):
+                self.done.add(s.key)
+            else:
+                self.done.discard(s.key)
+        if s.state == "waiting":
+            return s
+        if s.state == "busy" and turn in ("done-bg", "idle"):
+            return replace(s, state="idle", detail=BEHIND)
+        # "done"인데 busy면 아직 모른다. 다른 Stop 훅이 Claude를 더 일하게 했을 수 있어 정말 쉴 때까지 기다린다.
+        if turn in ("busy", ""):
+            self.done.discard(s.key)
+        return s
+
+    def _works(self, key):
+        self.worked[key] += 1
+        self.began[key] = time.time() - LATE
+
+    def _is_news(self, s):
+        if s.state not in ("waiting", "done", "stopped"):
+            self.notified.pop(s.key, None)
+            return False
+        reason = s.state, s.detail if s.state == "waiting" else s.turn
+        if self.notified.get(s.key) == reason:
+            return False
+        self.notified[s.key] = reason
+        return True
+
+    def fail(self, error):
+        """읽지 못했다. 알던 고래는 모두 모름/연결 끊김이 된다."""
+        whales = self.whales or {"": Session(self.machine, "", error.state)}
+        self.whales = {k: replace(s, state=error.state, detail=error.detail) for k, s in whales.items()}
+
+    def seen(self, key):
+        """사용자가 "다 했어요"나 "멈췄어요"를 눌러서 봤다."""
+        self.done.discard(key)
+        if key in self.whales and self.whales[key].state in ("done", "stopped"):
+            self.whales[key] = replace(self.whales[key], state="idle")
+
+
+def folder_names(sessions):
+    """이름표에 쓸 폴더 이름. 겹치면 윗폴더를 붙이고, 같은 폴더면 번호를 붙인다."""
+    parts = {id(s): [p for p in s.cwd.replace("\\", "/").split("/") if p] for s in sessions}
+    names = {}
+    for s in sessions:
+        mine = parts[id(s)]
+        others = [parts[id(o)] for o in sessions if o is not s and o.machine == s.machine and parts[id(o)] != mine]
+        depth = 1
+        while depth < len(mine) and any(o[-depth:] == mine[-depth:] for o in others):
+            depth += 1
+        name = "/".join(mine[-depth:])
+        twins = sorted(o.key for o in sessions if o.machine == s.machine and parts[id(o)] == mine)
+        if name and len(twins) > 1:
+            name += f" #{twins.index(s.key) + 1}"
+        names[s.machine, s.key] = name
+    return names
+
+
+def in_order(sessions):
+    return sorted(sessions, key=lambda s: (ORDER.index(s.state), s.machine, s.cwd, s.key))

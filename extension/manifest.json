@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "dot-whale 브라우저 고래",
+  "version": "1.1",
+  "description": "ChatGPT와 Claude 탭이 답하는 중인지 이 PC의 dot-whale에만 알려 줍니다. 대화 내용은 보내지 않습니다.",
+  "minimum_chrome_version": "110",
+  "host_permissions": ["http://127.0.0.1:47613/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["https://chatgpt.com/*", "https://claude.ai/*"], "js": ["page.js"], "run_at": "document_idle" }
+  ]
+}
