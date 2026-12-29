@@ -16,7 +16,7 @@ dot-whale
 ![Extension](https://img.shields.io/badge/Chrome%20·%20Edge%20·%20Whale-확장%20프로그램-f59e0b)
 [![windows](https://github.com/andyr3135-oss/dot-whale/actions/workflows/windows.yml/badge.svg)](https://github.com/andyr3135-oss/dot-whale/actions/workflows/windows.yml)
 
-[한 줄 설치](#한-줄-설치) · [브라우저 고래](#브라우저-고래-한-번만) · [다른 컴퓨터의 Claude Code](#다른-컴퓨터의-claude-code) · [고래가 알리는 것](#고래가-알리는-것) · [안전](#안전) · [검증 기록](VERIFICATION.md) · [개발 기록](DEVELOPMENT_LOG.md)
+[한 줄 설치](#한-줄-설치) · [브라우저 고래](#브라우저-고래-한-번만) · [다른 컴퓨터의 Claude Code](#다른-컴퓨터의-claude-code) · [고래가 알리는 것](#고래가-알리는-것) · [안전](#안전) · [검증 기록](VERIFICATION.md) · [개발 기록](DEVELOPMENT_LOG.md) · [소개 PPT](docs/presentation/dot-whale.pdf)
 
 > [!NOTE]
 > [HackNyang-Dot-Cat](https://github.com/hacknyang-back/HackNyang-Dot-Cat)(Apache-2.0)을 고친 프로그램입니다. 창과 SSH, 글 넣기의 바탕은 원본의 것입니다. 고래 그림, 브라우저 고래, 설치 프로그램과 그 밖에 고친 것은 [NOTICE](NOTICE)에 적었습니다.
