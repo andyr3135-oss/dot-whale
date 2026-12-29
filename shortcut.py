@@ -48,4 +48,6 @@ def main(folder=""):
 
 
 if __name__ == "__main__":
+    if sys.stdout:
+        sys.stdout.reconfigure(errors="replace")   # 한국어가 아닌 Windows에서 글을 찍다 멈추지 않게
     main(*sys.argv[1:2])
