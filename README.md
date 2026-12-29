@@ -20,7 +20,7 @@ dot-whale
 ![Extension](https://img.shields.io/badge/Chrome%20·%20Edge%20·%20Whale-확장%20프로그램-f59e0b)
 [![windows](https://github.com/andyr3135-oss/dot-whale/actions/workflows/windows.yml/badge.svg)](https://github.com/andyr3135-oss/dot-whale/actions/workflows/windows.yml)
 
-[한 줄 설치](#한-줄-설치) · [브라우저 고래](#브라우저-고래-한-번만) · [다른 컴퓨터의 Claude Code](#다른-컴퓨터의-claude-code) · [고래가 알리는 것](#고래가-알리는-것) · [안전](#안전) · [검증 기록](VERIFICATION.md) · [개발 기록](DEVELOPMENT_LOG.md)
+[한 줄 설치](#한-줄-설치) · [브라우저 고래](#브라우저-고래-한-번만) · [다른 컴퓨터의 Claude Code](#다른-컴퓨터의-claude-code) · [고래가 알리는 것](#고래가-알리는-것) · [창을 닫을 때](#창을-닫을-때) · [안전](#안전) · [검증 기록](VERIFICATION.md) · [개발 기록](DEVELOPMENT_LOG.md)
 
 > [!NOTE]
 > [HackNyang-Dot-Cat](https://github.com/hacknyang-back/HackNyang-Dot-Cat)(Apache-2.0)을 고친 프로그램입니다. 창과 SSH, 글 넣기의 바탕은 원본의 것입니다. 고래 그림, 브라우저 고래, 설치 프로그램과 그 밖에 고친 것은 [NOTICE](NOTICE)에 적었습니다.
@@ -75,6 +75,8 @@ dot-whale을 업데이트한 뒤에는 같은 화면에서 확장 프로그램�
 창을 닫을 때
 ----------
 
+<p align="center"><img src="docs/screenshots/close.png" alt="X를 눌렀을 때 최소화할지 완전히 끌지 묻는 창과 오른쪽 위에 설정이 있는 고래 창" width="353"></p>
+
 X를 처음 누르면 **최소화**할지 **완전히 끌지** 묻습니다. 고른 것을 기억하고, 창 위쪽의 **설정**에서 언제든 바꿉니다.
 
 | 고른 것 | X를 누르면 |
@@ -116,6 +118,7 @@ flowchart LR
 | 하고 싶은 것 | 적을 것 |
 | --- | --- |
 | 내 PC 고래 숨기기·보이기 | `"local": { "show": false }` 또는 `true`. 처음 설치할 때 `claude` 명령이 없으면 숨김 |
+| X를 눌렀을 때 | 파일이 아니라 창의 **설정**에서 고름. [창을 닫을 때](#창을-닫을-때) |
 | 브라우저 고래 끄기 | `"browser": false` |
 | 노드 직접 적기 | `"vms": [{ "name": "이름", "ssh": "사용자이름@주소" }]` |
 
