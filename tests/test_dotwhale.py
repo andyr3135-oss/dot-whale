@@ -486,6 +486,70 @@ class ConfigTest(unittest.TestCase):
                 self.assertEqual(config.load_window(path), {})
 
 
+@unittest.skipUnless(os.name == "nt", "진짜 창은 Windows에서만")
+class CloseTest(unittest.TestCase):
+    def setUp(self):
+        import demo                                # 설정 파일 경로를 임시 폴더로 바꾼다
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(setattr, config, "WINDOW", config.WINDOW)
+        config.WINDOW = os.path.join(folder.name, "window.json")
+        self.module = demo.load_app()
+
+    def open(self, **place):
+        self.closed = False
+        place = place and dict(x=50, y=50, width=400, **place)
+        app = self.app = self.module.App({"local": {"show": False}, "browser": False}, place)
+        app.root.bind("<Destroy>", lambda e: e.widget is app.root and setattr(self, "closed", True))
+        self.addCleanup(lambda: self.closed or app.quit())
+        app.root.update()
+        return app
+
+    def news(self, app):
+        app.notify([sessions.Session("vm", "1", "done", "/home/me/shop", 1)])
+        app.root.update()
+        return app.root.state()
+
+    def test_first_time_asks_and_remembers(self):
+        app = self.open()
+        app.close()
+        self.assertEqual(app.root.state(), "normal")
+        first = app.asking
+        app.close()
+        self.assertIs(app.asking, first)           # 두 번 눌러도 하나만 묻는다
+        first.choose("hide")
+        app.root.update()
+        self.assertEqual(app.root.state(), "iconic")
+        self.assertEqual(config.load_window()["on_close"], "hide")
+        app.close()                                # 최소화된 창을 작업 표시줄에서 닫았다
+        self.assertTrue(self.closed)
+
+    def test_just_this_once(self):
+        app = self.open()
+        app.close()
+        app.asking.always.set(False)
+        app.asking.choose("hide")
+        app.root.update()
+        self.assertEqual((app.root.state(), app.on_close.get()), ("iconic", "ask"))
+
+    def test_news_brings_it_back(self):
+        for top in True, False:
+            with self.subTest(top=top):
+                app = self.open(on_close="hide", always_on_top=top)
+                app.close()
+                app.root.update()
+                self.assertEqual(app.root.state(), "iconic")
+                self.assertEqual(self.news(app), "normal")
+                app.quit()
+
+    def test_quit(self):
+        self.open(on_close="quit").close()
+        self.assertTrue(self.closed)
+
+    def test_unknown_choice_asks(self):
+        self.assertEqual(self.open(on_close="뭐지").on_close.get(), "ask")
+
+
 class SpriteTest(unittest.TestCase):
     def test_colors_do_not_repeat(self):
         used = []

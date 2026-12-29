@@ -26,6 +26,7 @@ GOOD, BAD = BUBBLE["done"], BUBBLE["stopped"]
 FONT = "Malgun Gothic"
 EVERY = 2                        # 초. 상태를 읽는 간격
 REST = 10                        # 초. 계속 닿지 않는 컴퓨터를 두드리는 간격
+CLOSING = {"ask": "물어보기", "hide": "최소화 (계속 지켜봄)", "quit": "완전히 끄기"}  # X를 눌렀을 때
 SEND_WAIT = 12                   # 초. 보낸 뒤 일하기 시작하는 것을 이만큼 기다려 본다
 
 
@@ -100,9 +101,19 @@ class App:
         self.place, self.moved = place, None             # 파일에 적힌 창 자리, 바로 앞 순간의 창 자리
         self.tall, self.expected = place.get("height"), None  # 사용자가 정한 높이, 우리가 정한 높이
         self.top = tk.BooleanVar(value=place.get("always_on_top", settings.get("always_on_top", True)))
+        self.on_close = tk.StringVar(value=place["on_close"] if place.get("on_close") in CLOSING else "ask")
+        self.asking = None                              # X를 처음 눌렀을 때 묻는 창
         bar = tk.Frame(self.root, bg=PAPER)
         bar.pack(fill="x")
         self.summary = tk.Label(bar, bg=PAPER, fg=FAINT, font=(FONT, 9), anchor="w", text="고래를 부르는 중…")
+        gear = tk.Menubutton(bar, text="설정", font=(FONT, 9), bg=PAPER, fg=INK, activebackground=PAPER)
+        menu = gear["menu"] = tk.Menu(gear, tearoff=False, font=(FONT, 9))
+        menu.add_command(label="창을 닫으면(X)", state="disabled")
+        for value, text in CLOSING.items():
+            menu.add_radiobutton(label=text, value=value, variable=self.on_close, command=self.save_place)
+        menu.add_separator()
+        menu.add_command(label="지금 완전히 끄기", command=self.quit)
+        gear.pack(side="right")
         tk.Checkbutton(bar, text="항상 위", variable=self.top, command=self.apply_top, bg=PAPER, fg=INK,
                        activebackground=PAPER, font=(FONT, 9)).pack(side="right")
         tk.Button(bar, text="+ 노드", font=(FONT, 8), command=lambda: NodeForm(self)).pack(side="right")
@@ -131,7 +142,7 @@ class App:
         self.fit()
         self.handle = wintypes.HWND(int(self.root.wm_frame(), 16))
         self.toaster = Toaster(int(self.root.wm_frame(), 16))
-        self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
         if local.get("show", True):  # 이 PC에서 Claude를 안 쓰면 config.json에서 끈다
             self.add_machine(local.get("name", "내 PC"), None, local.get("every", EVERY))
         for vm in settings.get("vms", []):
@@ -166,15 +177,16 @@ class App:
         self.root.attributes("-topmost", self.top.get())
 
     def show_up(self):
-        """소식이 있을 때 "항상 위"가 꺼져 있으면 창을 한 번 맨 앞으로 올린다. 다른 창을 누르면 다시 뒤로 간다.
+        """소식이 있을 때 최소화된 창을 펴고, "항상 위"가 꺼져 있으면 한 번 맨 앞으로 올린다.
 
+        다른 창을 누르면 다시 뒤로 간다.
         맨 위에 붙였다가 바로 떼면 보통 창들의 맨 앞에 남는다. 쓰던 창의 키보드는 뺏지 않는다.
         """
-        if self.top.get():
-            return
         user32 = ctypes.windll.user32
         if self.root.state() == "iconic":
-            user32.ShowWindow(self.handle, 4)  # SW_SHOWNOACTIVATE. 작게 내려 뒀으면 편다
+            user32.ShowWindow(self.handle, 4)  # SW_SHOWNOACTIVATE
+        if self.top.get():
+            return
         for place in -1, -2:                   # HWND_TOPMOST, HWND_NOTOPMOST
             user32.SetWindowPos(self.handle, wintypes.HWND(place), 0, 0, 0, 0, 0x13)  # 자리와 크기는 그대로, 활성화 안 함
 
@@ -218,22 +230,39 @@ class App:
         if self.root.state() != "normal":
             return
         height = self.root.winfo_height()
-        now = dict(x=self.root.winfo_x(), y=self.root.winfo_y(), width=self.root.winfo_width(),
-                   height=self.tall, always_on_top=self.top.get())
+        now = self.placed()
         if now == self.moved and height != self.expected:  # 사용자가 높이를 바꿨다
             self.tall = now["height"] = height
             self.fit()
         if now == self.moved and now != self.place:
-            self.place = now
-            try:
-                config.save(config.WINDOW, now)
-            except OSError:
-                pass  # 못 적으면 다음에 켤 때 기본 자리에 뜬다
+            self.save_place()
         self.moved = now
+
+    def placed(self):
+        return dict(x=self.root.winfo_x(), y=self.root.winfo_y(), width=self.root.winfo_width(),
+                    height=self.tall, always_on_top=self.top.get(), on_close=self.on_close.get())
+
+    def save_place(self):
+        self.place = self.placed()
+        try:
+            config.save(config.WINDOW, self.place)
+        except OSError:
+            pass  # 못 적으면 다음에 켤 때 기본 자리에 뜬다
 
     def wheel(self, event):
         if self.canvas.winfo_height() < self.whales_h:
             self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def close(self):
+        """X를 눌렀다. 이미 최소화된 창을 작업 표시줄에서 닫으면 정말 끈다. 안 그러면 끌 길이 없어 보인다."""
+        if self.on_close.get() == "quit" or self.root.state() == "iconic":
+            self.quit()
+        elif self.on_close.get() == "hide":
+            self.root.iconify()
+        elif self.asking and self.asking.root.winfo_exists():
+            self.asking.root.lift()
+        else:
+            self.asking = CloseForm(self)
 
     def quit(self):
         for watcher in self.watchers.values():
@@ -529,8 +558,55 @@ class NodeForm:
             self.note.config(text=f"더하지 않았어요 — {why}" if why else f"더했어요. 지금 세션이 {count}개 있어요.")
 
 
+class CloseForm:
+    """X를 눌렀을 때 끌지 최소화할지 묻는다. 이 창을 그냥 닫으면 아무 일도 하지 않는다."""
+
+    def __init__(self, app):
+        self.app = app
+        self.root = tk.Toplevel(app.root, bg=PAPER, padx=14, pady=12)
+        self.root.title("고래 창 닫기")
+        self.root.transient(app.root)
+        self.root.attributes("-topmost", app.top.get())   # "항상 위"인 고래 창에 가리지 않게
+        self.root.resizable(False, False)
+        left, top, _, _ = app.work_area()
+        self.root.geometry(f"+{max(left, app.root.winfo_x())}+{max(top, app.root.winfo_y() - app.px(150))}")
+        tk.Label(self.root, text="최소화하면 계속 지켜보다가 소식이 있을 때 다시 올라와요.", bg=PAPER, fg=INK,
+                 font=(FONT, 9)).pack(anchor="w")
+        self.always = tk.BooleanVar(value=True)
+        tk.Checkbutton(self.root, text="다음부터 묻지 않기 (설정에서 바꿀 수 있어요)", variable=self.always, bg=PAPER,
+                       fg=INK, activebackground=PAPER, font=(FONT, 9)).pack(anchor="w", pady=(4, 8))
+        buttons = tk.Frame(self.root, bg=PAPER)
+        buttons.pack(anchor="e")
+        hide = tk.Button(buttons, text="최소화", width=10, font=(FONT, 9), command=lambda: self.choose("hide"))
+        hide.pack(side="left", padx=(0, 6))
+        tk.Button(buttons, text="완전히 끄기", width=10, font=(FONT, 9),
+                  command=lambda: self.choose("quit")).pack(side="left")
+        self.root.bind("<Escape>", lambda _: self.root.destroy())
+        hide.focus_set()
+
+    def choose(self, what):
+        if self.always.get():
+            self.app.on_close.set(what)
+            self.app.save_place()
+        self.root.destroy()
+        self.app.root.iconify() if what == "hide" else self.app.quit()
+
+
+def already_open():
+    """켜 둔 고래 창이 있으면 그것을 앞으로 가져온다. 최소화한 것을 잊고 또 켜면 창이 둘이 된다."""
+    user32 = ctypes.WinDLL("user32")
+    user32.FindWindowW.restype = wintypes.HWND
+    found = user32.FindWindowW("TkTopLevel", "dot-whale")
+    if found:
+        user32.ShowWindow(wintypes.HWND(found), 9)      # SW_RESTORE
+        user32.SetForegroundWindow(wintypes.HWND(found))
+    return bool(found)
+
+
 def main():
     ctypes.WinDLL("shcore").SetProcessDpiAwareness(1)  # 고래가 흐려지지 않게
+    if already_open():
+        return
     try:
         settings = config.load()
     except config.ConfigError as error:

@@ -12,4 +12,5 @@ dot-whale은 HackNyang-Dot-Cat을 고친 프로그램입니다.
 - 브라우저의 ChatGPT와 Claude 탭도 고래로 보여 주게 함 (browser.py, extension/, dotwhale.pyw, config.py)
 - 떠 있는 고래끼리 색이 겹치지 않게 하고, "항상 위"가 꺼져 있으면 소식이 있을 때 창을 앞으로 올림 (sprites.py, dotwhale.pyw)
 - 한 줄 설치 프로그램(install.ps1, install.cmd)과 Windows 자동 시험(.github/)을 더하고, 시험용 SSH 서버가 멈추지 않게 함 (tests/)
+- X를 누르면 끌지 최소화할지 고르게 하고, 이미 켜져 있으면 창을 또 열지 않게 함 (dotwhale.pyw)
 상태 읽기, SSH, 글 넣기의 나머지 동작은 바꾸지 않았습니다.
