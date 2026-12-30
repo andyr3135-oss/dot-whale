@@ -90,13 +90,11 @@ X를 처음 누르면 **최소화**할지 **완전히 끌지** 묻습니다. 고
 어떻게 아는가
 -----------
 
-```mermaid
-flowchart LR
-    A["내 PC의 Claude Code"] --> W["dot-whale 창"]
-    B["다른 컴퓨터의 Claude Code"] -->|SSH| W
-    C["ChatGPT · Claude 탭"] -->|"확장 프로그램<br/>127.0.0.1"| W
-    W -->|글 넣기 · 탭 열기| U["누르면 그 자리로"]
-```
+일을 맡긴 AI가 나를 부르고, 답을 받아 다시 일하기까지의 순서입니다. 누르면 크게 보입니다.
+
+<p align="center"><a href="docs/screenshots/swimlane.webp"><img src="docs/screenshots/swimlane.webp" alt="스윔레인: 나, dot-whale, AI가 맡기기, 지켜보기, 부르기, 살펴보기, 답하기, 다시 일하기 순서로 이어진다. 연결이 끊기면 회색 고래로 보이고, 허락과 질문은 진짜 창에서 직접 답한다"></a></p>
+
+내 PC의 Claude Code는 바로, 다른 컴퓨터의 Claude Code는 SSH로, ChatGPT와 Claude 탭은 확장 프로그램이 이 PC 안(127.0.0.1)으로 알려 줍니다. 브라우저 고래를 누르면 그 탭이 열립니다.
 
 다른 컴퓨터의 Claude Code
 ----------------------
